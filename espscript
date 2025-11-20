@@ -1,0 +1,218 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- Settings
+local espEnabled = true
+local maxESPDistance = 1000
+local suspicionThreshold = 3
+local susReactionDelay = 2
+
+-- Anti-ESP detection vars
+local playerSuspicion = {}
+
+local function rainbowColor(offset)
+    local hue = (tick() * 0.25 + offset) % 1
+    return Color3.fromHSV(hue, 1, 1)
+end
+
+local function getESPColor(player, distance)
+    if distance > maxESPDistance then
+        return Color3.fromRGB(100, 100, 100)
+    end
+    if player.Team == LocalPlayer.Team then
+        return rainbowColor(0.3)
+    else
+        return rainbowColor(0)
+    end
+end
+
+local function detectSuspiciousBehavior(player, rootPosition)
+    local distance = (Camera.CFrame.Position - rootPosition).Magnitude
+    local suspicionLevel = playerSuspicion[player.UserId] or 0
+
+    local playerInFOV = Camera:WorldToViewportPoint(rootPosition)
+    local isBehindWall = playerInFOV.X < 0 or playerInFOV.X > 1 or playerInFOV.Y < 0 or playerInFOV.Y > 1
+
+    if isBehindWall then
+        suspicionLevel += 1
+    end
+
+    if suspicionLevel > suspicionThreshold then
+        local esp = player.Character:FindFirstChild("ESP")
+        if esp then
+            local highlight = esp:FindFirstChild("ESPHighlight")
+            if highlight then
+                highlight.FillColor = Color3.fromRGB(255, 0, 0)
+                highlight.OutlineColor = Color3.fromRGB(255, 255, 0)
+                highlight.FillTransparency = 0.5
+            end
+        end
+    end
+
+    playerSuspicion[player.UserId] = suspicionLevel
+end
+
+local function resetSuspicion(player)
+    task.wait(susReactionDelay)
+    playerSuspicion[player.UserId] = 0
+end
+
+-- ESP setup (now includes name, team, health bar)
+local function applyESP(player)
+    if player == LocalPlayer then return end
+
+    local function setup()
+        local character = player.Character
+        if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+        if character:FindFirstChild("ESP") then return end
+
+        local espFolder = Instance.new("Folder", character)
+        espFolder.Name = "ESP"
+
+        -- Highlight
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "ESPHighlight"
+        highlight.Adornee = character
+        highlight.FillColor = Color3.new(1, 0, 0)
+        highlight.OutlineColor = Color3.new(1, 0, 0)
+        highlight.FillTransparency = 0.8
+        highlight.OutlineTransparency = 0.1
+        highlight.Enabled = espEnabled
+        highlight.Parent = espFolder
+
+        -- Billboard GUI (name + team + health)
+        local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "ESPDisplay"
+        billboard.Adornee = head
+        billboard.Size = UDim2.new(0, 200, 0, 110)
+        billboard.StudsOffset = Vector3.new(0, 3.5, 0)
+        billboard.AlwaysOnTop = true
+        billboard.MaxDistance = 10000
+        billboard.Parent = espFolder
+
+        -- Player name
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Name = "NameLabel"
+        nameLabel.Parent = billboard
+        nameLabel.Size = UDim2.new(1, 0, 0.45, 0)
+        nameLabel.Position = UDim2.new(0, 0, 0, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        nameLabel.Text = player.Name
+        nameLabel.Font = Enum.Font.SourceSansBold
+        nameLabel.TextScaled = true
+        nameLabel.TextStrokeTransparency = 0.2
+
+        -- Team label
+        local teamLabel = Instance.new("TextLabel")
+        teamLabel.Name = "TeamLabel"
+        teamLabel.Parent = billboard
+        teamLabel.Size = UDim2.new(1, 0, 0.35, 0)
+        teamLabel.Position = UDim2.new(0, 0, 0.45, 0)
+        teamLabel.BackgroundTransparency = 1
+        teamLabel.TextScaled = true
+        teamLabel.Font = Enum.Font.SourceSansBold
+
+        if player.Team then
+            teamLabel.Text = "[" .. player.Team.Name .. "]"
+            teamLabel.TextColor3 = player.Team.TeamColor.Color
+        else
+            teamLabel.Text = "[No Team]"
+            teamLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+        end
+
+        -- Health bar background
+        local healthBack = Instance.new("Frame")
+        healthBack.Name = "HealthBackground"
+        healthBack.Parent = billboard
+        healthBack.Size = UDim2.new(1, -20, 0.20, 0)
+        healthBack.Position = UDim2.new(0, 10, 0.80, 0)
+        healthBack.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        healthBack.BorderSizePixel = 0
+
+        -- Health bar actual
+        local healthBar = Instance.new("Frame")
+        healthBar.Name = "HealthBar"
+        healthBar.Parent = healthBack
+        healthBar.Size = UDim2.new(1, 0, 1, 0)
+        healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+        healthBar.BorderSizePixel = 0
+    end
+
+    if player.Character then
+        setup()
+    end
+
+    player.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        setup()
+    end)
+
+    -- Update team display on team change
+    player:GetPropertyChangedSignal("Team"):Connect(function()
+        if player.Character and player.Character:FindFirstChild("ESP") then
+            local teamLabel = player.Character.ESP.ESPDisplay.TeamLabel
+            if player.Team then
+                teamLabel.Text = "[" .. player.Team.Name .. "]"
+                teamLabel.TextColor3 = player.Team.TeamColor.Color
+            else
+                teamLabel.Text = "[No Team]"
+                teamLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+            end
+        end
+    end)
+end
+
+-- Apply ESP to current players
+for _, player in ipairs(Players:GetPlayers()) do
+    applyESP(player)
+end
+Players.PlayerAdded:Connect(applyESP)
+
+-- Toggle ESP
+UserInputService.InputBegan:Connect(function(input, gp)
+    if not gp and input.KeyCode == Enum.KeyCode.LeftAlt then
+        espEnabled = not espEnabled
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character then
+                local esp = player.Character:FindFirstChild("ESP")
+                if esp and esp:FindFirstChild("ESPHighlight") then
+                    esp.ESPHighlight.Enabled = espEnabled
+                end
+                if esp and esp:FindFirstChild("ESPDisplay") then
+                    esp.ESPDisplay.Enabled = espEnabled
+                end
+            end
+        end
+    end
+end)
+
+-- Update suspicion + health bar
+RunService.RenderStepped:Connect(function()
+    if not espEnabled then return end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("ESP") then
+            local character = player.Character
+            local root = character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+
+            if root and humanoid then
+                detectSuspiciousBehavior(player, root.Position)
+
+                -- Update health bar
+                local healthBar = character.ESP.ESPDisplay.HealthBackground.HealthBar
+                healthBar.Size = UDim2.new(humanoid.Health / humanoid.MaxHealth, 0, 1, 0)
+
+                if playerSuspicion[player.UserId] and playerSuspicion[player.UserId] > 0 then
+                    resetSuspicion(player)
+                end
+            end
+        end
+    end
+end)
